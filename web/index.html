@@ -1,0 +1,537 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Prismfall · Optical Puzzle Engine</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="prism-dot"></span>
+        <div>
+          <h1>Prismfall</h1>
+          <p class="subtitle">Deterministic optical ray-tracing puzzle game</p>
+        </div>
+      </div>
+      <div class="stats">
+        <div class="pill"><span id="targetsStat">0/0</span> Targets</div>
+        <div class="pill"><span id="movesStat">0</span> Moves</div>
+        <div class="pill"><span id="parStat">Par 1</span></div>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <aside class="sidebar">
+        <h2>Campaign</h2>
+        <div id="levelList" class="level-list"></div>
+        <div class="hint-card">
+          <h3>Optical Hint</h3>
+          <p id="hintText">Click a mirror or splitter to rotate it.</p>
+        </div>
+      </aside>
+
+      <section class="stage-wrap">
+        <div class="stage-header">
+          <div>
+            <span id="chapterLabel" class="chapter">CHAPTER I</span>
+            <h2 id="levelTitle">First Bounce</h2>
+          </div>
+          <div class="controls">
+            <button id="undoBtn" title="Undo (Z)">Undo</button>
+            <button id="redoBtn" title="Redo (Y)">Redo</button>
+            <button id="resetBtn" title="Reset (R)">Reset</button>
+            <button id="solveBtn" class="accent" title="Auto-solve">Hint</button>
+          </div>
+        </div>
+        <div class="canvas-shell">
+          <canvas id="board" width="760" height="500"></canvas>
+          <div id="winBanner" class="win-banner hidden">
+            <div class="win-card">
+              <div id="winStars" class="stars">★★★</div>
+              <h3>Spectrum Aligned!</h3>
+              <p id="winSummary">Completed in 1 move</p>
+              <button id="nextBtn" class="accent">Next Level →</button>
+            </div>
+          </div>
+        </div>
+        <div class="legend">
+          <span><strong>Click</strong> mirror / splitter to rotate</span>
+          <span><strong>R + G</strong> = Yellow</span>
+          <span><strong>R + B</strong> = Magenta</span>
+          <span><strong>G + B</strong> = Cyan</span>
+          <span><strong>R + G + B</strong> = White</span>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    const COLORS = {
+      none: [0, '#000000'],
+      red: [1, '#ff4d6d'],
+      green: [2, '#2ee59d'],
+      yellow: [3, '#ffd166'],
+      blue: [4, '#4cc9f0'],
+      magenta: [5, '#f72585'],
+      cyan: [6, '#00f5d4'],
+      white: [7, '#f8f9fa'],
+    };
+    const MASK_HEX = Object.fromEntries(Object.values(COLORS).map(([m, h]) => [m, h]));
+    const DIRS = {
+      N: [0, -1], E: [1, 0], S: [0, 1], W: [-1, 0],
+    };
+    const CW = { N: 'E', E: 'S', S: 'W', W: 'N' };
+    const SLASH = { N: 'E', E: 'N', S: 'W', W: 'S' };
+    const BACK = { N: 'W', W: 'N', S: 'E', E: 'S' };
+
+    const LEVELS = [
+      {
+        id: '01-first-bounce', name: 'First Bounce', chapter: 'I · Refraction',
+        w: 7, h: 5, par: 1, hint: 'Click the mirror to toggle it between / and \\.',
+        tiles: [
+          { x: 0, y: 2, kind: 'emitter', dir: 'E', color: 'cyan', locked: true },
+          { x: 4, y: 2, kind: 'slash', locked: false },
+          { x: 4, y: 4, kind: 'target', color: 'cyan', locked: true },
+        ],
+      },
+      {
+        id: '02-corner-shot', name: 'Corner Shot', chapter: 'I · Refraction',
+        w: 8, h: 6, par: 2, hint: 'Route the red beam around the obsidian pillar.',
+        tiles: [
+          { x: 0, y: 1, kind: 'emitter', dir: 'E', color: 'red', locked: true },
+          { x: 3, y: 1, kind: 'slash', locked: false },
+          { x: 4, y: 1, kind: 'wall', locked: true },
+          { x: 4, y: 2, kind: 'wall', locked: true },
+          { x: 3, y: 4, kind: 'back', locked: false },
+          { x: 7, y: 4, kind: 'target', color: 'red', locked: true },
+        ],
+      },
+      {
+        id: '03-additive-dawn', name: 'Additive Dawn', chapter: 'II · Chromatics',
+        w: 8, h: 6, par: 2, hint: 'Red + Green light merges into Yellow on the target prism.',
+        tiles: [
+          { x: 0, y: 2, kind: 'emitter', dir: 'E', color: 'red', locked: true },
+          { x: 4, y: 1, kind: 'emitter', dir: 'S', color: 'green', locked: true },
+          { x: 2, y: 2, kind: 'slash', locked: true },
+          { x: 2, y: 0, kind: 'back', locked: false },
+          { x: 6, y: 2, kind: 'slash', locked: false },
+          { x: 6, y: 0, kind: 'target', color: 'red', locked: true },
+          { x: 4, y: 4, kind: 'target', color: 'yellow', locked: true },
+          { x: 0, y: 4, kind: 'emitter', dir: 'E', color: 'red', locked: true },
+        ],
+      },
+      {
+        id: '04-prism-fork', name: 'Prism Fork', chapter: 'II · Chromatics',
+        w: 9, h: 6, par: 2, hint: 'Rotate the beam splitter to feed both targets.',
+        tiles: [
+          { x: 0, y: 3, kind: 'emitter', dir: 'E', color: 'blue', locked: true },
+          { x: 4, y: 3, kind: 'splitter', dir: 'S', locked: false },
+          { x: 4, y: 0, kind: 'target', color: 'blue', locked: true },
+          { x: 8, y: 3, kind: 'target', color: 'blue', locked: true },
+          { x: 6, y: 1, kind: 'wall', locked: true },
+          { x: 6, y: 2, kind: 'wall', locked: true },
+        ],
+      },
+      {
+        id: '05-color-gate', name: 'Color Gate', chapter: 'II · Chromatics',
+        w: 9, h: 6, par: 2, hint: 'White light carries RGB. Isolate Cyan and Red with filters.',
+        tiles: [
+          { x: 0, y: 2, kind: 'emitter', dir: 'E', color: 'white', locked: true },
+          { x: 3, y: 2, kind: 'splitter', dir: 'E', locked: false },
+          { x: 5, y: 2, kind: 'filter', color: 'cyan', locked: true },
+          { x: 8, y: 2, kind: 'target', color: 'cyan', locked: true },
+          { x: 3, y: 4, kind: 'filter', color: 'red', locked: true },
+          { x: 3, y: 5, kind: 'target', color: 'red', locked: true },
+        ],
+      },
+      {
+        id: '06-twin-portals', name: 'Twin Portals', chapter: 'III · Warps',
+        w: 9, h: 6, par: 2, hint: 'Portals preserve beam direction across the barrier.',
+        tiles: [
+          { x: 0, y: 1, kind: 'emitter', dir: 'E', color: 'magenta', locked: true },
+          { x: 2, y: 1, kind: 'slash', locked: false },
+          { x: 2, y: 4, kind: 'portal', portalId: 'A', locked: true },
+          { x: 5, y: 0, kind: 'wall', locked: true },
+          { x: 5, y: 1, kind: 'wall', locked: true },
+          { x: 5, y: 2, kind: 'wall', locked: true },
+          { x: 5, y: 3, kind: 'wall', locked: true },
+          { x: 5, y: 4, kind: 'wall', locked: true },
+          { x: 5, y: 5, kind: 'wall', locked: true },
+          { x: 7, y: 1, kind: 'portal', portalId: 'A', locked: true },
+          { x: 7, y: 4, kind: 'slash', locked: false },
+          { x: 8, y: 4, kind: 'target', color: 'magenta', locked: true },
+        ],
+      },
+      {
+        id: '07-magenta-vault', name: 'Magenta Vault', chapter: 'III · Warps',
+        w: 9, h: 7, par: 3, hint: 'Combine Red and Blue inside the upper chamber.',
+        tiles: [
+          { x: 0, y: 3, kind: 'emitter', dir: 'E', color: 'red', locked: true },
+          { x: 8, y: 3, kind: 'emitter', dir: 'W', color: 'blue', locked: true },
+          { x: 4, y: 1, kind: 'target', color: 'magenta', locked: true },
+          { x: 2, y: 3, kind: 'back', locked: false },
+          { x: 2, y: 1, kind: 'back', locked: false },
+          { x: 6, y: 3, kind: 'slash', locked: false },
+          { x: 6, y: 1, kind: 'back', locked: true },
+        ],
+      },
+      {
+        id: '08-tri-spectrum', name: 'Tri-Spectrum', chapter: 'IV · Mastery',
+        w: 10, h: 7, par: 3, hint: 'Split a white beam through Red, Green, and Blue filters.',
+        tiles: [
+          { x: 0, y: 3, kind: 'emitter', dir: 'E', color: 'white', locked: true },
+          { x: 3, y: 3, kind: 'splitter', dir: 'E', locked: false },
+          { x: 3, y: 1, kind: 'filter', color: 'red', locked: true },
+          { x: 3, y: 0, kind: 'target', color: 'red', locked: true },
+          { x: 6, y: 3, kind: 'splitter', dir: 'W', locked: false },
+          { x: 6, y: 5, kind: 'filter', color: 'green', locked: true },
+          { x: 6, y: 6, kind: 'target', color: 'green', locked: true },
+          { x: 8, y: 3, kind: 'filter', color: 'blue', locked: true },
+          { x: 9, y: 3, kind: 'target', color: 'blue', locked: true },
+        ],
+      },
+    ];
+
+    const canvas = document.getElementById('board');
+    const ctx = canvas.getContext('2d');
+    let currentIndex = 0;
+    let tiles = [];
+    let undoStack = [];
+    let redoStack = [];
+    const solvedSet = new Set();
+
+    function cloneLevel(idx) {
+      return LEVELS[idx].tiles.map(t => ({ ...t }));
+    }
+
+    function loadLevel(idx) {
+      currentIndex = idx;
+      tiles = cloneLevel(idx);
+      undoStack = [];
+      redoStack = [];
+      document.getElementById('winBanner').classList.add('hidden');
+      renderSidebar();
+      draw();
+    }
+
+    function tileAt(x, y) {
+      return tiles.find(t => t.x === x && t.y === y);
+    }
+
+    function simulate() {
+      const lv = LEVELS[currentIndex];
+      const segs = [];
+      const seen = new Set();
+      const q = [];
+      const targetMasks = new Map();
+      const portals = new Map();
+
+      for (const t of tiles) {
+        if (t.kind === 'emitter') {
+          const [dx, dy] = DIRS[t.dir];
+          const nx = t.x + dx, ny = t.y + dy;
+          const m = COLORS[t.color][0];
+          const key = `${nx},${ny},${t.dir},${m}`;
+          if (!seen.has(key)) { seen.add(key); q.push([nx, ny, t.dir, m]); }
+          segs.push([t.x, t.y, nx, ny, m]);
+        } else if (t.kind === 'target') {
+          targetMasks.set(`${t.x},${t.y}`, 0);
+        } else if (t.kind === 'portal') {
+          if (!portals.has(t.portalId)) portals.set(t.portalId, []);
+          portals.get(t.portalId).push(t);
+        }
+      }
+
+      const emit = (fx, fy, dir, m) => {
+        if (!m) return;
+        const [dx, dy] = DIRS[dir];
+        const nx = fx + dx, ny = fy + dy;
+        const key = `${nx},${ny},${dir},${m}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          q.push([nx, ny, dir, m]);
+          segs.push([fx, fy, nx, ny, m]);
+        }
+      };
+
+      let steps = 0;
+      while (q.length && steps++ < 4096) {
+        const [x, y, dir, m] = q.shift();
+        if (x < 0 || x >= lv.w || y < 0 || y >= lv.h) continue;
+        const t = tileAt(x, y);
+        if (!t) { emit(x, y, dir, m); continue; }
+        if (t.kind === 'wall' || t.kind === 'emitter') continue;
+        if (t.kind === 'target') {
+          const k = `${x},${y}`;
+          targetMasks.set(k, (targetMasks.get(k) || 0) | m);
+          emit(x, y, dir, m);
+        } else if (t.kind === 'slash') {
+          emit(x, y, SLASH[dir], m);
+        } else if (t.kind === 'back') {
+          emit(x, y, BACK[dir], m);
+        } else if (t.kind === 'splitter') {
+          emit(x, y, dir, m);
+          emit(x, y, t.dir, m);
+        } else if (t.kind === 'filter') {
+          const fm = m & COLORS[t.color][0];
+          if (fm) emit(x, y, dir, fm);
+        } else if (t.kind === 'portal') {
+          const pair = portals.get(t.portalId) || [];
+          const other = pair.find(p => p.x !== x || p.y !== y);
+          if (other) emit(other.x, other.y, dir, m);
+        }
+      }
+
+      let satisfied = 0, total = 0;
+      for (const t of tiles) {
+        if (t.kind === 'target') {
+          total++;
+          const got = targetMasks.get(`${t.x},${t.y}`) || 0;
+          if (got === COLORS[t.color][0]) satisfied++;
+        }
+      }
+      return { segs, targetMasks, satisfied, total, solved: total > 0 && satisfied === total };
+    }
+
+    function layout() {
+      const lv = LEVELS[currentIndex];
+      const cell = Math.min((canvas.width - 48) / lv.w, (canvas.height - 48) / lv.h);
+      const ox = (canvas.width - cell * lv.w) / 2;
+      const oy = (canvas.height - cell * lv.h) / 2;
+      return { lv, cell, ox, oy };
+    }
+
+    function draw() {
+      const { lv, cell, ox, oy } = layout();
+      const sim = simulate();
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // Grid
+      for (let x = 0; x < lv.w; x++) {
+        for (let y = 0; y < lv.h; y++) {
+          ctx.fillStyle = 'rgba(18, 26, 51, 0.72)';
+          ctx.strokeStyle = 'rgba(38, 53, 94, 0.65)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect(ox + x * cell + 2, oy + y * cell + 2, cell - 4, cell - 4, 8);
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+
+      // Rays
+      ctx.save();
+      ctx.lineCap = 'round';
+      for (const [x1, y1, x2, y2, m] of sim.segs) {
+        const px1 = ox + (x1 + 0.5) * cell;
+        const py1 = oy + (y1 + 0.5) * cell;
+        const px2 = Math.max(ox, Math.min(ox + lv.w * cell, ox + (x2 + 0.5) * cell));
+        const py2 = Math.max(oy, Math.min(oy + lv.h * cell, oy + (y2 + 0.5) * cell));
+        ctx.strokeStyle = MASK_HEX[m] || '#fff';
+        ctx.shadowColor = MASK_HEX[m] || '#fff';
+        ctx.shadowBlur = 14;
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(px1, py1);
+        ctx.lineTo(px2, py2);
+        ctx.stroke();
+
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Tiles
+      for (const t of tiles) {
+        const cx = ox + (t.x + 0.5) * cell;
+        const cy = oy + (t.y + 0.5) * cell;
+        const r = cell * 0.28;
+        if (t.kind === 'wall') {
+          ctx.fillStyle = '#1c2541';
+          ctx.strokeStyle = '#3a4c7a';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.roundRect(cx - r * 1.15, cy - r * 1.15, r * 2.3, r * 2.3, 8);
+          ctx.fill();
+          ctx.stroke();
+        } else if (t.kind === 'emitter') {
+          const hex = COLORS[t.color][1];
+          const [dx, dy] = DIRS[t.dir];
+          ctx.fillStyle = '#15203b';
+          ctx.strokeStyle = hex;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(cx, cy, r, 0, Math.PI * 2);
+          ctx.fill(); ctx.stroke();
+          ctx.fillStyle = hex;
+          ctx.beginPath(); ctx.arc(cx, cy, r * 0.42, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = hex;
+          ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + dx * r * 1.1, cy + dy * r * 1.1); ctx.stroke();
+        } else if (t.kind === 'target') {
+          const hex = COLORS[t.color][1];
+          const lit = (sim.targetMasks.get(`${t.x},${t.y}`) || 0) === COLORS[t.color][0];
+          ctx.save();
+          ctx.strokeStyle = hex;
+          ctx.lineWidth = lit ? 3.5 : 2;
+          if (!lit) ctx.setLineDash([5, 4]);
+          ctx.fillStyle = lit ? hex + '44' : '#0f162c';
+          ctx.beginPath(); ctx.arc(cx, cy, r * 1.05, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = lit ? hex : 'transparent';
+          ctx.beginPath();
+          ctx.moveTo(cx, cy - r * 0.55); ctx.lineTo(cx + r * 0.55, cy);
+          ctx.lineTo(cx, cy + r * 0.55); ctx.lineTo(cx - r * 0.55, cy);
+          ctx.closePath(); ctx.fill(); ctx.stroke();
+          ctx.restore();
+        } else if (t.kind === 'slash' || t.kind === 'back') {
+          ctx.strokeStyle = t.locked ? '#6b7fa8' : '#e0f2fe';
+          ctx.lineWidth = 5.5;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          if (t.kind === 'slash') {
+            ctx.moveTo(cx - r, cy + r); ctx.lineTo(cx + r, cy - r);
+          } else {
+            ctx.moveTo(cx - r, cy - r); ctx.lineTo(cx + r, cy + r);
+          }
+          ctx.stroke();
+          if (!t.locked) {
+            ctx.strokeStyle = 'rgba(76,201,240,0.35)';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath(); ctx.arc(cx, cy, r * 1.15, 0, Math.PI * 2); ctx.stroke();
+          }
+        } else if (t.kind === 'splitter') {
+          const [dx, dy] = DIRS[t.dir];
+          ctx.fillStyle = '#1b2747';
+          ctx.strokeStyle = '#a8dadc';
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy - r); ctx.lineTo(cx + r, cy);
+          ctx.lineTo(cx, cy + r); ctx.lineTo(cx - r, cy);
+          ctx.closePath(); ctx.fill(); ctx.stroke();
+          ctx.strokeStyle = '#fff';
+          ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + dx * r * 0.9, cy + dy * r * 0.9); ctx.stroke();
+        } else if (t.kind === 'filter') {
+          const hex = COLORS[t.color][1];
+          ctx.fillStyle = hex + '33';
+          ctx.strokeStyle = hex;
+          ctx.lineWidth = 2.5;
+          ctx.beginPath(); ctx.roundRect(cx - r * 0.9, cy - r * 0.9, r * 1.8, r * 1.8, 6);
+          ctx.fill(); ctx.stroke();
+        } else if (t.kind === 'portal') {
+          ctx.fillStyle = 'rgba(107,33,168,0.28)';
+          ctx.strokeStyle = '#c084fc';
+          ctx.lineWidth = 3;
+          ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = '#f3e8ff';
+          ctx.font = '700 14px Inter, sans-serif';
+          ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(t.portalId || 'A', cx, cy + 1);
+        }
+      }
+
+      // HUD
+      document.getElementById('chapterLabel').textContent = lv.chapter.toUpperCase();
+      document.getElementById('levelTitle').textContent = lv.name;
+      document.getElementById('hintText').textContent = lv.hint;
+      document.getElementById('targetsStat').textContent = `${sim.satisfied}/${sim.total}`;
+      document.getElementById('movesStat').textContent = undoStack.length;
+      document.getElementById('parStat').textContent = `Par ${lv.par}`;
+      document.getElementById('undoBtn').disabled = !undoStack.length;
+      document.getElementById('redoBtn').disabled = !redoStack.length;
+
+      if (sim.solved) {
+        solvedSet.add(lv.id);
+        const stars = undoStack.length <= lv.par ? '★★★' : (undoStack.length <= lv.par + 2 ? '★★☆' : '★☆☆');
+        document.getElementById('winStars').textContent = stars;
+        document.getElementById('winSummary').textContent =
+          `Completed in ${undoStack.length} move${undoStack.length === 1 ? '' : 's'} (par ${lv.par})`;
+        document.getElementById('winBanner').classList.remove('hidden');
+        renderSidebar();
+      }
+    }
+
+    function rotateTile(t, record = true) {
+      if (!t || t.locked) return;
+      if (t.kind === 'slash') t.kind = 'back';
+      else if (t.kind === 'back') t.kind = 'slash';
+      else if (t.kind === 'splitter') t.dir = CW[t.dir];
+      else return;
+      if (record) { undoStack.push([t.x, t.y]); redoStack = []; }
+      draw();
+    }
+
+    canvas.addEventListener('click', (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const sx = (e.clientX - rect.left) * (canvas.width / rect.width);
+      const sy = (e.clientY - rect.top) * (canvas.height / rect.height);
+      const { cell, ox, oy } = layout();
+      const gx = Math.floor((sx - ox) / cell);
+      const gy = Math.floor((sy - oy) / cell);
+      rotateTile(tileAt(gx, gy));
+    });
+
+    document.getElementById('undoBtn').onclick = () => {
+      const last = undoStack.pop();
+      if (!last) return;
+      const t = tileAt(last[0], last[1]);
+      redoStack.push(last);
+      const turns = (t.kind === 'slash' || t.kind === 'back') ? 1 : 3;
+      for (let i = 0; i < turns; i++) {
+        if (t.kind === 'slash') t.kind = 'back';
+        else if (t.kind === 'back') t.kind = 'slash';
+        else if (t.kind === 'splitter') t.dir = CW[t.dir];
+      }
+      document.getElementById('winBanner').classList.add('hidden');
+      draw();
+    };
+    document.getElementById('redoBtn').onclick = () => {
+      const next = redoStack.pop();
+      if (!next) return;
+      undoStack.push(next);
+      rotateTile(tileAt(next[0], next[1]), false);
+    };
+    document.getElementById('resetBtn').onclick = () => loadLevel(currentIndex);
+    document.getElementById('nextBtn').onclick = () => loadLevel((currentIndex + 1) % LEVELS.length);
+    document.getElementById('solveBtn').onclick = () => {
+      const rot = tiles.filter(t => !t.locked && (t.kind === 'slash' || t.kind === 'back' || t.kind === 'splitter'));
+      const dfs = (i) => {
+        if (simulate().solved) return true;
+        if (i >= rot.length) return false;
+        const t = rot[i];
+        const origK = t.kind, origD = t.dir;
+        const states = t.kind === 'splitter' ? 4 : 2;
+        for (let s = 0; s < states; s++) {
+          if (dfs(i + 1)) return true;
+          if (t.kind === 'slash') t.kind = 'back';
+          else if (t.kind === 'back') t.kind = 'slash';
+          else t.dir = CW[t.dir];
+        }
+        t.kind = origK; t.dir = origD;
+        return false;
+      };
+      dfs(0);
+      draw();
+    };
+
+    function renderSidebar() {
+      const el = document.getElementById('levelList');
+      el.innerHTML = '';
+      LEVELS.forEach((lv, i) => {
+        const b = document.createElement('button');
+        b.className = 'level-item' + (i === currentIndex ? ' active' : '');
+        b.innerHTML = `<span>${lv.name}</span><span class="badge">${solvedSet.has(lv.id) ? '✓' : `Par ${lv.par}`}</span>`;
+        b.onclick = () => loadLevel(i);
+        el.appendChild(b);
+      });
+    }
+
+    loadLevel(0);
+  </script>
+</body>
+</html>
